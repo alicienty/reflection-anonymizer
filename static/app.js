@@ -1,6 +1,6 @@
 'use strict';
 const $ = id => document.getElementById(id);
-const labels = {PERSON:'ИМЯ',PHONE:'ТЕЛЕФОН',ORG:'ОРГАНИЗАЦИЯ'};
+const labels = {PERSON:'ИМЯ',PHONE:'ТЕЛЕФОН',ORG:'ОРГАНИЗАЦИЯ',OCCUPATION:'ПРОФЕССИЯ'};
 let spans = [], busy = false, revision = 0, processed = false;
 function message(text=''){ $('message').textContent=text; }
 function controls(){
@@ -31,13 +31,18 @@ function render(){
     const check=document.createElement('input');check.type='checkbox';check.checked=s.enabled;check.setAttribute('aria-label',`Заменить ${s.text}`);
     check.onchange=()=>{s.enabled=check.checked;rebuild();};
     const text=document.createElement('span');text.textContent=s.text;
-    const kind=document.createElement('small');kind.textContent=labels[s.type];text.append(kind);
+    const kind=document.createElement('small');kind.textContent=labels[s.type]+(s.group?` · группа ${s.group.split('_').pop()}`:'')+(s.warning?` · ${s.warning}`:'');text.append(kind);
     const replacement=document.createElement('input');replacement.type='text';replacement.value=s.replacement;replacement.maxLength=100;replacement.setAttribute('aria-label',`Метка для ${s.text}`);
     replacement.oninput=()=>{s.replacement=replacement.value;rebuild();};
     row.append(check,text,replacement);$('entities').append(row);
   });
   $('total').textContent=`Замен: ${spans.filter(s=>s.enabled).length}`;
 }
+$('replacementMode').onchange=()=>{
+  if(!processed)return;
+  for(const s of spans)s.replacement=$('replacementMode').value==='natural'?(s.natural_replacement||s.tag_replacement||s.replacement):(s.tag_replacement||s.replacement);
+  render();rebuild();message('Формат изменён. Результат пересобран из списка замен; проверьте его заново.');
+};
 $('source').oninput=invalidate;
 $('result').oninput=()=>{$('reviewed').checked=false;controls();};
 $('reviewed').onchange=controls;
@@ -49,7 +54,7 @@ $('detect').onclick=async()=>{
     const response=await fetch('/api/detect',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Token':document.querySelector('meta[name=local-token]').content},body:JSON.stringify({text:$('source').value})});
     const data=await response.json();if(!response.ok)throw Error(data.error);
     if(current!==revision){message('Текст изменился во время обработки. Запустите поиск снова.');return;}
-    spans=data.spans.map(s=>({...s,enabled:true}));processed=true;render();rebuild();
+    spans=data.spans.map(s=>({...s,tag_replacement:s.replacement,replacement:$('replacementMode').value==='natural'?(s.natural_replacement||s.replacement):s.replacement,enabled:true}));processed=true;render();rebuild();
     message('Поиск завершён. Проверьте замены и итоговый текст.');
   }catch(error){message(error.message || 'Не удалось связаться с приложением.');}
   finally{busy=false;controls();}
@@ -59,11 +64,11 @@ $('manual').onsubmit=event=>{
   const value=$('manualText').value, type=$('manualType').value, source=$('source').value;
   if(!value.trim())return;
   if(processed && !confirm('Добавление замены пересоберёт результат и заменит ручные правки в правом поле. Продолжить?'))return;
-  const replacement=`[${labels[type]}_${1+Math.max(0,...spans.filter(s=>s.type===type).map(s=>Number(s.replacement.match(/_(\d+)\]$/)?.[1])||0))}]`;
+  const replacement=`[${labels[type]}_${1+Math.max(0,...spans.filter(s=>s.type===type).map(s=>Number((s.tag_replacement||s.replacement).match(/_(\d+)\]$/)?.[1])||0))}]`;
   let cursor=0, found=0;
   while((cursor=source.indexOf(value,cursor))!==-1){
     const end=cursor+value.length;
-    if(!spans.some(s=>cursor<s.end && end>s.start)){spans.push({start:cursor,end,text:value,type,replacement,enabled:true});found++;}
+    if(!spans.some(s=>cursor<s.end && end>s.start)){spans.push({start:cursor,end,text:value,type,replacement,tag_replacement:replacement,enabled:true});found++;}
     cursor=end;
   }
   if(!found){message('Новых совпадений нет: проверьте точное написание или пересечения с другими заменами.');return;}
